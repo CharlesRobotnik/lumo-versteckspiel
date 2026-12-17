@@ -397,6 +397,19 @@ function drawRow(g,r,{ghost=false,found=null,dim=false}={}){
 function drawHole(g,x,y){const h=el('g',{transform:`translate(${x*S} ${-y*S})`},g);h.innerHTML=`<ellipse cx="0" cy=".6" rx="3" ry="1.7" fill="#8A5A2B"/><ellipse cx="0" cy=".2" rx="2.2" ry="1.1" fill="#5B3A1A"/><path d="M-3.4 -.6 l-1 -1.2 M3.4 -.6 l1 -1.2 M0 -1.6 l0 -1.3" stroke="#8A5A2B" stroke-width=".6" stroke-linecap="round"/>`;return h;}
 function drawCross(g,x,y,col='#D7263D'){const c=el('g',{transform:`translate(${x*S} ${-y*S})`},g);c.innerHTML=`<path d="M-2.2 -2.2 L2.2 2.2 M2.2 -2.2 L-2.2 2.2" stroke="${col}" stroke-width="1.1" stroke-linecap="round"/>`;return c;}
 
+function confetti(fx,x,y,col){
+  const cols=[col,'#F4C542','#2FA38A','#8E4FB5','#FFFFFF'];
+  for(let i=0;i<26;i++){
+    const a=-Math.PI/2+(Math.random()-.5)*2.4, v=14+Math.random()*18, c=cols[i%cols.length];
+    const e=i%3===0?el('path',{d:'M0 -2.2 L.6 -.6 L2.2 0 L.6 .6 L0 2.2 L-.6 .6 L-2.2 0 L-.6 -.6 Z',fill:c,stroke:c==='#FFFFFF'?'#F4C542':'none','stroke-width':.3},fx)
+                    :el('rect',{x:-1,y:-.6,width:2,height:1.2,rx:.3,fill:c,stroke:c==='#FFFFFF'?'#B9C7C2':'none','stroke-width':.2},fx);
+    const x0=x*S,y0=-y*S-8,dx=Math.cos(a)*v,dy=Math.sin(a)*v,r=(Math.random()-.5)*720;
+    const t0=performance.now(),dur=1300+Math.random()*500;
+    const step=t=>{const k=(t-t0)/dur; if(k>=1){e.remove();return;}
+      e.setAttribute('transform',`translate(${x0+dx*k*1.6} ${y0+dy*k*1.6+40*k*k}) rotate(${r*k})`); e.setAttribute('opacity',String(1-k*k)); requestAnimationFrame(step);};
+    requestAnimationFrame(step);
+  }
+}
 /* ---- Lumo im Brett animieren: vom Ursprung erst x (laufen), dann y (springen) ---- */
 class BoardLumo{
   constructor(layer){this.layer=layer;this.g=el('g',{class:'lumo mood-happy'},layer);this.g.innerHTML=lumoInner();this.g.style.display='none';this.x=0;this.y=0;this.dir=1;this.sc=.15;}
@@ -423,6 +436,20 @@ class BoardLumo{
     this.set(tx,ty);
   }
   async celebrate(){await this.tween(380,k=>this.set(this.x,this.y,Math.sin(Math.PI*k)*4));}
+  /* ganze Sorte gefunden: drei Freudensprünge (der mittlere mit Drehung), Konfetti und Sternchen */
+  async cheer(col,fx){
+    this.mood('aha'); const big=1.35;
+    confetti(fx,this.x,this.y,col);
+    for(let j=0;j<3;j++){
+      const h=j===1?16:11, spin=j===1;
+      await this.tween(120,k=>this.set(this.x,this.y,0,big*(1+.25*k),big*(1-.3*k)));           // ausholen
+      await this.tween(spin?560:420,k=>{const q=Math.sin(Math.PI*k);                          // Flug
+        this.g.setAttribute('transform',`translate(${this.x*S} ${-this.y*S-q*h}) rotate(${spin?360*k:0} 0 ${-62*this.sc}) scale(${this.dir*this.sc*big*(.92+.08*(1-q))} ${this.sc*big*(1.08-.08*(1-q))})`);});
+      if(j===1) confetti(fx,this.x,this.y,col);
+      await this.tween(140,k=>this.set(this.x,this.y,0,big*(1.2-.2*k),big*(.8+.2*k)));         // landen
+    }
+    this.set(this.x,this.y,0,big,big);
+  }
 }
 
 /* ================== Zustand ================== */
@@ -724,9 +751,9 @@ async function showResult(m){
   if(m.hit){
     const p=PIECES[m.rowId]; bigLumo.mood('aha'); bigLumo.carry(true,p.col); SND.hit();
     drawJar(bigL.marks,x,y,p.col);
-    if(m.row){ ST.foundRows.set(m.rowId,m.row); redrawFoundRows(); setTimeout(SND.row,250); toast(`Juhu! Alle ${p.len} ${p.name}-Gläser gefunden!`,2200); }
+    if(m.row){ ST.foundRows.set(m.rowId,m.row); redrawFoundRows(); setTimeout(SND.row,150); toast(`Juhu! Alle ${p.len} ${p.name}-Gläser gefunden!`,2600); }
     addLog(`Du hast bei ${mathHTML(x,y)} ein ${p.name}-Glas gefunden!`,'hit',true);
-    await bigLumo.celebrate();
+    if(m.row) await bigLumo.cheer(p.col,bigL.fx); else await bigLumo.celebrate();
   } else {
     bigLumo.mood('confused'); SND.miss(); drawHole(bigL.marks,x,y);
     addLog(`Du hast bei ${mathHTML(x,y)} gesucht: nur Erde.`,'',true);
