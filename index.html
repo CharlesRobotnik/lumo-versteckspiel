@@ -140,10 +140,12 @@ svg.board{display:block;background:#FBFEFA;border-radius:18px;box-shadow:0 6px 2
   <div class="namebox">Dein Name: <input id="nameIn" maxlength="14" autocomplete="off" placeholder="z. B. Mia"></div>
   <div class="joinhint" id="joinHint" style="display:none"></div>
   <div class="row" id="startBtns">
-    <button class="btn" id="bHost">Neues Spiel starten</button>
-    <button class="btn lila" id="bJoin">Mitspielen</button>
+    <button class="btn" id="bOffHost0">Neues Spiel starten</button>
+    <button class="btn lila" id="bOffGuest0">Mitspielen (Code scannen)</button>
+    <button class="btn" id="bHost" style="display:none">Neues Spiel übers Internet</button>
+    <button class="btn lila" id="bJoin" style="display:none">Mitspielen übers Internet</button>
   </div>
-  <div class="row"><button class="btn gold small" id="bOff">Ohne Internet spielen (2 QR-Codes)</button><button class="btn ghost small" id="bRules">Spielregeln</button></div>
+  <div class="row"><button class="btn ghost small" id="bRules">Spielregeln</button><button class="btn ghost small" id="bOnline">Übers Internet mit Spiel-Code</button></div>
 </section>
 
 <!-- ============ OHNE INTERNET ============ -->
@@ -256,7 +258,7 @@ svg.board{display:block;background:#FBFEFA;border-radius:18px;box-shadow:0 6px 2
 <div class="overlay" id="ovRules"><div class="card">
   <h2>Spielregeln</h2>
   <ol style="padding-left:1.2em;margin:.4em 0">
-    <li>Ein iPad startet ein neues Spiel, das andere scannt den QR-Code (oder tippt den Code ein).</li>
+    <li>Ein iPad tippt auf „Neues Spiel starten“ und zeigt einen QR-Code. Das andere tippt auf „Mitspielen“, scannt ihn und zeigt einen Antwort-Code. Den scannt das erste iPad. Beide iPads müssen im selben WLAN sein.</li>
     <li>Jeder versteckt heimlich <b>6 Reihen Marmeladengläser</b> (5, 4, 3, 3, 2 und 2 Gläser) auf den Gitterpunkten von −7 bis 7. Reihen dürfen sich nicht überschneiden.</li>
     <li>Ihr sucht abwechselnd: Gib die Koordinaten ein – <b>erst x, dann y</b>. Lumo läuft vom Ursprung erst waagrecht (x) und springt dann senkrecht (y).</li>
     <li>Steht dort ein Glas, ist es <b>gefunden</b>. Sonst gräbt Lumo nur ein Loch.</li>
@@ -449,7 +451,7 @@ $('#heroStart').innerHTML=lumoSVG('happy',true);
 $('#nameIn').value=localStorage.getItem('lumoName')||'';
 function takeName(){const n=$('#nameIn').value.trim();if(!n){shake($('.namebox'));$('#nameIn').focus();toast('Bitte gib zuerst deinen Namen ein.');return false;}ST.name=n.slice(0,14);localStorage.setItem('lumoName',ST.name);return true;}
 const hashCode=(location.hash.match(/spiel=(\d{4})/)||[])[1];
-if(hashCode){$('#joinHint').style.display='';$('#joinHint').textContent=`Du wurdest zu Spiel ${hashCode} eingeladen. Gib deinen Namen ein und tippe auf „Mitspielen“.`;$('#bHost').style.display='none';}
+if(hashCode){$('#bOffHost0').style.display='none';$('#bOffGuest0').style.display='none';$('#bJoin').style.display='';$('#joinHint').style.display='';$('#joinHint').textContent=`Du wurdest zu Spiel ${hashCode} eingeladen. Gib deinen Namen ein und tippe auf „Mitspielen“.`;$('#bHost').style.display='none';}
 $('#bHost').onclick=()=>{if(takeName()){ST.offline=false;startHost();}};
 $('#bJoin').onclick=()=>{if(!takeName())return; ST.offline=false; if(hashCode){history.replaceState(null,'',location.pathname+location.search);startJoin(hashCode);} else openJoin();};
 $('#bRules').onclick=()=>$('#ovRules').classList.add('on');
@@ -853,7 +855,13 @@ function offConnected(dc){
 }
 function showQrText(text){ try{const q=qrcode(0,'L');q.addData(text);q.make();$('#offQr').innerHTML=q.createSvgTag({cellSize:4,margin:2,scalable:true});$('#offQr').style.display='';}catch(e){$('#offQr').textContent='QR-Code zu groß.';$('#offQr').style.display='';} ST.qrText=text; }
 function offReset(){ killCam(); $('#offQr').style.display='none'; $('#bOffScan').style.display='none'; $('#offStep').textContent=''; $('#offStatus').textContent=''; $('#offChoose').style.display=''; }
-$('#bOff').onclick=()=>{ if(!takeName())return; resetNet(); ST.offline=true; ST.phase='menu'; offReset(); $('#offTitle').textContent='Ohne Internet spielen'; show('s-off'); };
+function openOff(){ if(!takeName())return false; resetNet(); ST.offline=true; ST.phase='menu'; offReset(); $('#offTitle').textContent='Spiel verbinden'; show('s-off'); return true; }
+$('#bOffHost0').onclick=()=>{ if(openOff()) offHost(); };
+$('#bOffGuest0').onclick=()=>{ if(openOff()) offGuest(); };
+$('#bOnline').onclick=()=>{ const on=$('#bHost').style.display==='none';
+  $('#bHost').style.display=on?'':'none'; $('#bJoin').style.display=on?'':'none';
+  $('#bOffHost0').style.display=on?'none':''; $('#bOffGuest0').style.display=on?'none':'';
+  $('#bOnline').textContent=on?'Ohne Internet (QR-Codes tauschen)':'Übers Internet mit Spiel-Code'; };
 $('#bOffBack').onclick=()=>{ const r=ST.offResume; offReset(); if(r){ ST.offResume=null; show(r); lostConn(); } else { resetNet(); show('s-start'); } };
 $('#bOffHost').onclick=()=>offHost();
 $('#bOffGuest').onclick=()=>offGuest();
