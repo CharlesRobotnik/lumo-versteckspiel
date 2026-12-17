@@ -41,7 +41,7 @@ h2{font-size:clamp(22px,3.2vw,32px);margin:.2em 0}
 .row{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;align-items:center}
 .joinhint{background:#FFF6D6;border:3px dashed var(--gold);border-radius:18px;padding:10px 18px;font-size:19px;font-weight:700}
 /* Host / Join */
-#s-host,#s-join{flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
+#s-host,#s-join,#s-off{flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center}
 .qrbox{background:#fff;padding:14px;border-radius:20px;box-shadow:0 8px 30px rgba(30,42,58,.15)}
 .qrbox svg{display:block;width:min(42vh,300px);height:min(42vh,300px)}
 .code{font-size:clamp(40px,7vw,64px);font-weight:800;letter-spacing:.25em;color:var(--lila);font-variant-numeric:tabular-nums}
@@ -143,7 +143,23 @@ svg.board{display:block;background:#FBFEFA;border-radius:18px;box-shadow:0 6px 2
     <button class="btn" id="bHost">Neues Spiel starten</button>
     <button class="btn lila" id="bJoin">Mitspielen</button>
   </div>
-  <button class="btn ghost small" id="bRules">Spielregeln</button>
+  <div class="row"><button class="btn gold small" id="bOff">Ohne Internet spielen (2 QR-Codes)</button><button class="btn ghost small" id="bRules">Spielregeln</button></div>
+</section>
+
+<!-- ============ OHNE INTERNET ============ -->
+<section class="screen" id="s-off">
+  <h2 id="offTitle">Ohne Internet spielen</h2>
+  <div id="offChoose" class="row" style="flex-direction:column;gap:14px">
+    <div class="muted" style="font-size:18px;max-width:600px">Beide iPads müssen im <b>selben WLAN</b> oder im selben persönlichen Hotspot sein. Internet ist nicht nötig. Ein iPad zeigt einen QR-Code, das andere scannt ihn und zeigt einen Antwort-Code, den das erste iPad scannt.</div>
+    <div class="row"><button class="btn" id="bOffHost">Ich zeige den ersten Code</button><button class="btn lila" id="bOffGuest">Ich scanne zuerst</button></div>
+  </div>
+  <div id="offStep" class="muted" style="font-size:20px;font-weight:700;color:var(--ink)"></div>
+  <div class="row" style="gap:24px;align-items:center">
+    <div class="qrbox" id="offQr" style="display:none"></div>
+    <div class="camwrap" id="offCamWrap"><video id="offCam" playsinline muted></video><div class="frame"></div></div>
+  </div>
+  <div class="row"><button class="btn gold" id="bOffScan" style="display:none">Antwort-Code scannen</button><button class="btn ghost small" id="bOffBack">Zurück</button></div>
+  <div class="muted" id="offStatus" style="font-size:18px;min-height:1.5em;max-width:640px;text-align:center"></div>
 </section>
 
 <!-- ============ HOST ============ -->
@@ -434,8 +450,8 @@ $('#nameIn').value=localStorage.getItem('lumoName')||'';
 function takeName(){const n=$('#nameIn').value.trim();if(!n){shake($('.namebox'));$('#nameIn').focus();toast('Bitte gib zuerst deinen Namen ein.');return false;}ST.name=n.slice(0,14);localStorage.setItem('lumoName',ST.name);return true;}
 const hashCode=(location.hash.match(/spiel=(\d{4})/)||[])[1];
 if(hashCode){$('#joinHint').style.display='';$('#joinHint').textContent=`Du wurdest zu Spiel ${hashCode} eingeladen. Gib deinen Namen ein und tippe auf „Mitspielen“.`;$('#bHost').style.display='none';}
-$('#bHost').onclick=()=>{if(takeName())startHost();};
-$('#bJoin').onclick=()=>{if(!takeName())return; if(hashCode){history.replaceState(null,'',location.pathname+location.search);startJoin(hashCode);} else openJoin();};
+$('#bHost').onclick=()=>{if(takeName()){ST.offline=false;startHost();}};
+$('#bJoin').onclick=()=>{if(!takeName())return; ST.offline=false; if(hashCode){history.replaceState(null,'',location.pathname+location.search);startJoin(hashCode);} else openJoin();};
 $('#bRules').onclick=()=>$('#ovRules').classList.add('on');
 $$('[data-close]').forEach(b=>b.onclick=()=>b.closest('.overlay').classList.remove('on'));
 $$('[data-back]').forEach(b=>b.onclick=()=>{stopCam();resetNet();show('s-start');});
@@ -443,7 +459,7 @@ $('#optTap').onchange=e=>{ST.opt.tap=e.target.checked;};
 $('#optAgain').onchange=e=>{ST.opt.again=e.target.checked;};
 
 /* ================== Netzwerk ================== */
-function resetNet(){ST.closing=true;try{ST.conn&&ST.conn.close();}catch(e){}try{ST.peer&&ST.peer.destroy();}catch(e){}ST.conn=null;ST.peer=null;ST.closing=false;}
+function resetNet(){ST.closing=true;try{ST.pc&&ST.pc.close();}catch(e){}ST.pc=null;try{ST.conn&&ST.conn.close();}catch(e){}try{ST.peer&&ST.peer.destroy();}catch(e){}ST.conn=null;ST.peer=null;ST.closing=false;}
 function send(m){if(ST.conn&&ST.conn.open){try{ST.conn.send(m);return true;}catch(e){}}return false;}
 function netErrorText(err){
   const t=err&&err.type;
@@ -520,9 +536,11 @@ function lostConn(){
   if(ST.phase==='menu')return;
   $('#ovConn').classList.add('on'); $('#connText').textContent='Ich versuche, die Verbindung wiederherzustellen …';
   clearTimeout(reconnTimer);
+  if(ST.offline){ $('#connText').textContent='Die direkte Verbindung ist weg. Tippe auf „Nochmal versuchen“ und tauscht die beiden QR-Codes noch einmal aus. Euer Spiel geht danach weiter.'; return; }
   if(ST.role==='guest') reconnTimer=setTimeout(retryConn,1500);
 }
 function retryConn(){
+  if(ST.offline){ $('#ovConn').classList.remove('on'); offReconnect(); return; }
   if(!ST.peer||ST.peer.destroyed){ if(ST.role==='guest'){const p=new Peer(peerOpts());ST.peer=p;p.on('open',connectToHost);p.on('error',()=>{$('#connText').textContent='Noch keine Verbindung. Ist die App auf dem anderen iPad offen?';});} return; }
   if(ST.peer.disconnected){try{ST.peer.reconnect();}catch(e){}}
   if(ST.role==='guest'){ if(ST.peer.open) connectToHost(); else ST.peer.once('open',connectToHost); }
@@ -530,7 +548,7 @@ function retryConn(){
 }
 $('#bRetry').onclick=retryConn;
 $('#bQuit').onclick=()=>{$('#ovConn').classList.remove('on');resetNet();ST.phase='menu';location.hash='';show('s-start');};
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wakeLock();if(ST.phase!=='menu'&&(!ST.conn||!ST.conn.open)){lostConn();if(ST.role==='guest')retryConn();}}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wakeLock();if(ST.phase!=='menu'&&(!ST.conn||!ST.conn.open)){lostConn();if(ST.role==='guest'&&!ST.offline)retryConn();}}});
 
 /* ================== Nachrichten ================== */
 function onMsg(m){
@@ -793,6 +811,110 @@ $('#bScan').onclick=async()=>{
   }catch(e){ toast('Kein Kamerazugriff – bitte den Code eintippen.',2600); stopCam(); }
 };
 function stopCam(){ clearInterval(scanTimer); scanTimer=null; if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;} $('#camWrap').style.display='none'; $('#bScan').textContent='QR-Code scannen'; $('#pin').style.display=''; $('#pinPad').style.display=''; }
+
+
+/* ================== Ohne Internet: Verbindung per QR-Code-Austausch (WebRTC ohne Server) ================== */
+class DCConn{ // gleiche Schnittstelle wie eine PeerJS-Verbindung
+  constructor(dc){this.dc=dc;this.h={data:[],close:[],error:[]};
+    dc.onmessage=e=>{let m;try{m=JSON.parse(e.data);}catch(x){return;}this.h.data.forEach(f=>f(m));};
+    dc.onclose=()=>this.h.close.forEach(f=>f()); dc.onerror=()=>this.h.error.forEach(f=>f());}
+  get open(){return this.dc.readyState==='open';}
+  on(ev,f){(this.h[ev]||(this.h[ev]=[])).push(f);}
+  send(m){this.dc.send(JSON.stringify(m));}
+  close(){try{this.dc.close();}catch(e){}}
+}
+const OFFPRE='LV1';
+function b64u(bytes){let s='';for(const b of bytes)s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function unb64u(t){t=t.replace(/-/g,'+').replace(/_/g,'/');while(t.length%4)t+='=';const s=atob(t);return Uint8Array.from(s,c=>c.charCodeAt(0));}
+async function zip(str){ if(!window.CompressionStream) return 'T'+b64u(new TextEncoder().encode(str));
+  const cs=new Blob([str]).stream().pipeThrough(new CompressionStream('deflate-raw')); return 'Z'+b64u(new Uint8Array(await new Response(cs).arrayBuffer())); }
+async function unzip(t){ const b=unb64u(t.slice(1)); if(t[0]==='T')return new TextDecoder().decode(b);
+  const ds=new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw')); return await new Response(ds).text(); }
+function slimSDP(sdp){ // nur was ein Datenkanal braucht
+  return sdp.split(/\r?\n/).filter(l=>l&&!/^a=(extmap|rtcp-fb|ssrc|msid|ice-options|max-message-size)/.test(l)&&!/^a=candidate:.* tcp /.test(l)).join('\r\n')+'\r\n'; }
+async function packDesc(kind,desc){ return `${OFFPRE}${kind}${await zip(slimSDP(desc.sdp))}`; }
+async function unpackDesc(text,kind){ if(!text.startsWith(OFFPRE+kind))return null; return {type:kind==='O'?'offer':'answer',sdp:await unzip(text.slice(OFFPRE.length+1))}; }
+function waitIce(pc,ms=2500){return new Promise(res=>{if(pc.iceGatheringState==='complete')return res();const t=setTimeout(res,ms);pc.addEventListener('icegatheringstatechange',()=>{if(pc.iceGatheringState==='complete'){clearTimeout(t);res();}});});}
+function newPC(){
+  try{ST.pc&&ST.pc.close();}catch(e){}
+  const pc=new RTCPeerConnection({iceServers:[]}); ST.pc=pc;
+  const dc=pc.createDataChannel('lumo',{negotiated:true,id:0,ordered:true});
+  dc.onopen=()=>offConnected(dc);
+  pc.onconnectionstatechange=()=>{ if(pc.connectionState==='failed'&&ST.pc===pc) offFailed(); };
+  ST.offTimer&&clearTimeout(ST.offTimer);
+  return pc;
+}
+function offFailed(){ stopOffCam(); $('#offStatus').textContent='Die iPads finden sich nicht. Sind beide im selben WLAN? Manche Schul-WLANs sperren das – dann einen persönlichen Hotspot nutzen. Tippe auf „Zurück“ und versucht es nochmal.'; }
+function offConnected(dc){
+  killCam(); $('#offQr').style.display='none'; $('#offStep').textContent='Verbunden!';
+  const resume=ST.offResume; ST.offResume=null;
+  attachConn(new DCConn(dc));
+  if(resume){ $('#ovConn').classList.remove('on'); show(resume); }
+}
+function showQrText(text){ try{const q=qrcode(0,'L');q.addData(text);q.make();$('#offQr').innerHTML=q.createSvgTag({cellSize:4,margin:2,scalable:true});$('#offQr').style.display='';}catch(e){$('#offQr').textContent='QR-Code zu groß.';$('#offQr').style.display='';} ST.qrText=text; }
+function offReset(){ killCam(); $('#offQr').style.display='none'; $('#bOffScan').style.display='none'; $('#offStep').textContent=''; $('#offStatus').textContent=''; $('#offChoose').style.display=''; }
+$('#bOff').onclick=()=>{ if(!takeName())return; resetNet(); ST.offline=true; ST.phase='menu'; offReset(); $('#offTitle').textContent='Ohne Internet spielen'; show('s-off'); };
+$('#bOffBack').onclick=()=>{ const r=ST.offResume; offReset(); if(r){ ST.offResume=null; show(r); lostConn(); } else { resetNet(); show('s-start'); } };
+$('#bOffHost').onclick=()=>offHost();
+$('#bOffGuest').onclick=()=>offGuest();
+async function offHost(){
+  ST.role='host'; $('#offChoose').style.display='none';
+  $('#offStep').textContent='1. Lass das andere iPad diesen Code scannen.';
+  $('#offStatus').innerHTML='<span class="waitdots">Code wird erstellt</span>';
+  await camPermission(); // mit Kamerafreigabe gibt Safari die echte WLAN-Adresse heraus
+  const pc=newPC(); await pc.setLocalDescription(await pc.createOffer()); await waitIce(pc);
+  showQrText(await packDesc('O',pc.localDescription));
+  $('#offStatus').textContent='Wenn das andere iPad seinen Antwort-Code zeigt, tippe auf „Antwort-Code scannen“.';
+  $('#bOffScan').style.display='';
+}
+$('#bOffScan').onclick=()=>{ $('#offQr').style.display='none'; $('#bOffScan').style.display='none'; $('#offStep').textContent='2. Scanne jetzt den Antwort-Code des anderen iPads.'; startOffCam(); };
+async function offGuest(){
+  ST.role='guest'; $('#offChoose').style.display='none';
+  $('#offStep').textContent='1. Scanne den Code des anderen iPads.'; $('#offStatus').textContent='';
+  startOffCam();
+}
+async function offScanned(text){
+  try{
+    if(ST.role==='host'){
+      const d=await unpackDesc(text,'A'); if(!d){ toast('Das ist nicht der Antwort-Code.'); return false; }
+      stopOffCam(); $('#offStep').textContent='Verbinde …'; $('#offStatus').innerHTML='<span class="waitdots">Einen Moment</span>';
+      await ST.pc.setRemoteDescription(d);
+      ST.offTimer=setTimeout(()=>{ if(!(ST.conn&&ST.conn.open)) offFailed(); },15000);
+    } else {
+      const d=await unpackDesc(text,'O'); if(!d){ toast(text.startsWith(OFFPRE+'A')?'Das ist ein Antwort-Code. Scanne den ersten Code des anderen iPads.':'Das ist kein Lumo-Code.'); return false; }
+      stopOffCam(); $('#offStatus').innerHTML='<span class="waitdots">Antwort-Code wird erstellt</span>';
+      await camPermission();
+      const pc=newPC(); await pc.setRemoteDescription(d); await pc.setLocalDescription(await pc.createAnswer()); await waitIce(pc);
+      showQrText(await packDesc('A',pc.localDescription));
+      $('#offStep').textContent='2. Jetzt scannt das andere iPad diesen Antwort-Code.';
+      $('#offStatus').innerHTML='<span class="waitdots">Warte auf Verbindung</span>';
+      ST.offTimer=setTimeout(()=>{ if(!(ST.conn&&ST.conn.open)) offFailed(); },90000);
+    }
+    return true;
+  }catch(e){ console.error(e); $('#offStatus').textContent='Der Code konnte nicht gelesen werden ('+(e.message||e)+'). Bitte nochmal versuchen.'; return false; }
+}
+let offStream=null, offPerm=null, offTimer2=null;
+async function camPermission(){ // kurz Kamera anfragen (sorgt bei Safari für echte Adressen), Stream bleibt nicht an
+  if(offStream)return; try{ const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false}); offPerm=s; }catch(e){} }
+async function startOffCam(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ $('#offStatus').textContent='Die Kamera geht hier nicht.'; return; }
+  try{
+    offStream=offPerm&&offPerm.active?offPerm:await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false}); offPerm=offStream;
+    const v=$('#offCam'); v.srcObject=offStream; await v.play(); $('#offCamWrap').style.display='block';
+    const cv=document.createElement('canvas'), cx=cv.getContext('2d',{willReadFrequently:true}); let busy=false;
+    offTimer2=setInterval(async()=>{ if(busy||!v.videoWidth)return; const w=Math.min(720,v.videoWidth), h=Math.round(v.videoHeight*w/v.videoWidth); cv.width=w;cv.height=h; cx.drawImage(v,0,0,w,h);
+      const r=jsQR(cx.getImageData(0,0,w,h).data,w,h,{inversionAttempts:'dontInvert'});
+      if(r&&r.data){ busy=true; beep([900,1200],.08); await offScanned(r.data); busy=false; } },200);
+  }catch(e){ $('#offStatus').textContent='Kein Kamerazugriff. Bitte in den Einstellungen die Kamera für Safari erlauben.'; }
+}
+function stopOffCam(){ clearInterval(offTimer2); offTimer2=null; $('#offCamWrap').style.display='none'; }
+function killCam(){ stopOffCam(); [offStream,offPerm].forEach(s=>{ if(s) s.getTracks().forEach(t=>t.stop()); }); offStream=offPerm=null; }
+function offReconnect(){ // während des Spiels neu verbinden, Spielstand bleibt
+  ST.offResume=$$('.screen').find(s=>s.classList.contains('on')).id;
+  offReset(); $('#offChoose').style.display='none'; $('#offTitle').textContent='Neu verbinden';
+  show('s-off'); if(ST.role==='host') offHost(); else offGuest();
+}
+window.__offScanned=offScanned;
 
 /* Testhilfe */
 window.__ST=ST;
