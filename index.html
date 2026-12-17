@@ -176,7 +176,6 @@ svg.board{display:block;background:#FBFEFA;border-radius:18px;box-shadow:0 6px 2
       <div class="panel settings">
         <b>Einstellungen</b>
         <label><input type="checkbox" id="optTap"> Punkt darf auch angetippt werden<br><span class="muted" style="font-size:14px">(sonst nur Koordinaten eintippen)</span></label>
-        <label><input type="checkbox" id="optAgain"> Nach einem Fund nochmal suchen</label>
       </div>
     </div>
   </div>
@@ -261,7 +260,7 @@ svg.board{display:block;background:#FBFEFA;border-radius:18px;box-shadow:0 6px 2
     <li>Ein iPad tippt auf „Neues Spiel starten“ und zeigt einen QR-Code. Das andere tippt auf „Mitspielen“, scannt ihn und zeigt einen Antwort-Code. Den scannt das erste iPad. Beide iPads müssen im selben WLAN sein.</li>
     <li>Jeder versteckt heimlich <b>6 Reihen Marmeladengläser</b> (5, 4, 3, 3, 2 und 2 Gläser) auf den Gitterpunkten von −7 bis 7. Reihen dürfen sich nicht überschneiden.</li>
     <li>Ihr sucht abwechselnd: Gib die Koordinaten ein – <b>erst x, dann y</b>. Lumo läuft vom Ursprung erst waagrecht (x) und springt dann senkrecht (y).</li>
-    <li>Steht dort ein Glas, ist es <b>gefunden</b>. Sonst gräbt Lumo nur ein Loch.</li>
+    <li>Steht dort ein Glas, ist es <b>gefunden</b> und du darfst <b>nochmal suchen</b>. Sonst gräbt Lumo nur ein Loch und der andere ist dran.</li>
     <li>Wer zuerst alle 19 Gläser des anderen findet, gewinnt.</li>
   </ol>
   <p class="muted" style="font-size:16px">Tipp: Stellt die automatische Bildschirmsperre der iPads ab oder lasst die App geöffnet, sonst bricht die Verbindung ab. Ist sie weg, verbindet sich das Spiel von selbst neu.</p>
@@ -458,7 +457,7 @@ $('#bRules').onclick=()=>$('#ovRules').classList.add('on');
 $$('[data-close]').forEach(b=>b.onclick=()=>b.closest('.overlay').classList.remove('on'));
 $$('[data-back]').forEach(b=>b.onclick=()=>{stopCam();resetNet();show('s-start');});
 $('#optTap').onchange=e=>{ST.opt.tap=e.target.checked;};
-$('#optAgain').onchange=e=>{ST.opt.again=e.target.checked;};
+
 
 /* ================== Netzwerk ================== */
 function resetNet(){ST.closing=true;try{ST.pc&&ST.pc.close();}catch(e){}ST.pc=null;try{ST.conn&&ST.conn.close();}catch(e){}try{ST.peer&&ST.peer.destroy();}catch(e){}ST.conn=null;ST.peer=null;ST.closing=false;}
@@ -562,7 +561,7 @@ function onMsg(m){
     $('#ovConn').classList.remove('on');
     if(ST.role==='host'){
       if(ST.phase==='menu'||!known){ newRound(true); send({t:'welcome',opt:ST.opt,game:ST.game}); }
-      else { send({t:'sync',game:ST.game,phase:ST.phase,hostReady:ST.myReady,guestReady:ST.oppReady,turn:ST.phase==='game'?(ST.myTurn?'host':'guest'):null}); resendPending(); }
+      else { send({t:'sync',game:ST.game,phase:ST.phase,hostReady:ST.myReady,guestReady:ST.oppReady,turn:ST.phase==='game'?(ST.myTurn?'host':'guest'):null,waitDone:!!ST.waitDone}); resendPending(); }
     }
     break;}
   case 'welcome':{
@@ -572,7 +571,7 @@ function onMsg(m){
     if(m.game!==ST.game){ST.game=m.game;newRound(true);break;}
     ST.oppReady=!!m.hostReady;
     if(m.phase==='game'&&ST.phase==='place'&&ST.myReady){ beginGame(m.turn==='guest'); }
-    else if(m.phase==='game'&&ST.phase==='game'&&!ST.busy){ ST.myTurn=(m.turn==='guest'); updTurn(); }
+    else if(m.phase==='game'&&ST.phase==='game'&&!ST.busy&&!m.waitDone&&!ST.waitDone){ ST.myTurn=(m.turn==='guest'); updTurn(); }
     if(ST.phase==='place'&&ST.myReady)send({t:'ready'});
     resendPending(); break;}
   case 'ready':{
@@ -582,18 +581,20 @@ function onMsg(m){
   case 'start':{ if(ST.phase==='place')beginGame(m.first==='guest'); break;}
   case 'shot':{ answerShot(m.x|0,m.y|0); break;}
   case 'res':{ gotResult(m); break;}
+  case 'done':{ // Lumos Suche beim anderen ist fertig: jetzt erst wird gewechselt
+    if(ST.phase==='game'&&ST.waitDone){ ST.waitDone=false; ST.myTurn=(m.next==='other'); updTurn(); if(ST.myTurn)SND.turn(); } break;}
   case 'reveal':{ ST.oppRows=Array.isArray(m.rows)?m.rows:null; if(ST.phase==='end')drawEndBoards(); break;}
   case 'again':{ ST.againOpp=true; if(ST.againMe&&ST.role==='host'){ST.game++;send({t:'newgame',game:ST.game});newRound(false);} else $('#againStatus').textContent=ST.oppName+' möchte nochmal spielen!'; break;}
   case 'newgame':{ ST.game=m.game; newRound(false); break;}
   }
 }
-function resendPending(){ if(ST.pending&&ST.phase==='game') send({t:'shot',x:ST.pending.x,y:ST.pending.y}); }
+function resendPending(){ if(ST.phase!=='game')return; if(ST.pending) send({t:'shot',x:ST.pending.x,y:ST.pending.y}); else if(ST.lastDone&&!ST.busy) send(ST.lastDone); }
 
 /* ================== Verstecken ================== */
 let placeL=null;
 function newRound(first){
   ST.phase='place'; ST.rows=[]; ST.myReady=false; ST.oppReady=false; ST.myShots=new Map(); ST.oppShots=new Map();
-  ST.foundRows=new Map(); ST.lostRows=new Set(); ST.pending=null; ST.oppRows=null; ST.againMe=false; ST.againOpp=false; ST.busy=false; ST.pieceSel=0;
+  ST.foundRows=new Map(); ST.lostRows=new Set(); ST.pending=null; ST.waitDone=false; ST.lastDone=null; ST.oppRows=null; ST.againMe=false; ST.againOpp=false; ST.busy=false; ST.pieceSel=0;
   $('#againStatus').textContent=''; $('#news').innerHTML='';
   $('#placeTitle').textContent=`${ST.name}, versteck deine Gläser!`;
   show('s-place'); placeL=makeBoard($('#placeBoard')); renderPieces(); renderPlace(); updPlaceStatus();
@@ -667,7 +668,7 @@ function updTurn(){
   if(ST.phase!=='game')return;
   if(ST.myTurn&&!ST.busy){tb.textContent=`${ST.name}, du bist dran!`;tb.className='turn';}
   else if(ST.myTurn&&ST.busy){tb.textContent='Lumo sucht …';tb.className='turn';}
-  else {tb.textContent=`${ST.oppName} sucht …`;tb.className='turn wait';}
+  else {tb.textContent=ST.waitDone?`Lumo sucht bei ${ST.oppName} …`:`${ST.oppName} ist dran …`;tb.className='turn wait';}
   $('#aimPanel').style.opacity=ST.myTurn&&!ST.busy?1:.5;
   $('#bGo').disabled=!(ST.myTurn&&!ST.busy);
 }
@@ -736,6 +737,7 @@ async function showResult(m){
   aim={x:'',y:''};aimF='x';renderAim();
   ST.busy=false;
   if(m.over){ endGame(true); return; }
+  ST.lastDone={t:'done',next:m.next,n:ST.myShots.size}; send(ST.lastDone);
   ST.myTurn=m.next==='shooter'; updTurn(); if(ST.myTurn) SND.turn();
 }
 function redrawFoundRows(){
@@ -752,7 +754,7 @@ function answerShot(x,y){
   if(rowId!==null){ const r=ST.rows.find(r=>r.id===rowId); const c=cellsOf(r); if(c.every(([a,b])=>ST.oppShots.has(key(a,b)))){row=c; ST.lostRows.add(rowId);} }
   const hits=[...ST.oppShots.values()].filter(s=>s.hit).length;
   const over=hits>=TOTAL;
-  const next=(rec.hit&&ST.opt.again)?'shooter':'other';
+  const next=rec.hit?'shooter':'other'; // nach einem Fund darf man immer nochmal suchen
   send({t:'res',x,y,hit:rec.hit,rowId,row,over,next});
   if(!fresh)return;
   // eigene Anzeige
@@ -762,7 +764,7 @@ function answerShot(x,y){
   ping.animate([{r:2,opacity:1},{r:12,opacity:0}],{duration:900}); setTimeout(()=>ping.remove(),950);
   renderScore();
   if(over){ endGame(false); return; }
-  ST.myTurn=(next==='other'); updTurn(); if(ST.myTurn)SND.turn();
+  ST.myTurn=false; ST.waitDone=true; updTurn(); // Freigabe erst mit 'done'
 }
 function renderScore(){
   const mine=[...ST.myShots.values()].filter(s=>s.hit).length, theirs=[...ST.oppShots.values()].filter(s=>s.hit).length;
