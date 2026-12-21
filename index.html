@@ -258,7 +258,7 @@ svg.board{display:block;background:#FBFEFA;border-radius:18px;box-shadow:0 6px 2
   <h2>Spielregeln</h2>
   <ol style="padding-left:1.2em;margin:.4em 0">
     <li>Ein iPad tippt auf „Neues Spiel starten“ und zeigt einen QR-Code. Das andere tippt auf „Mitspielen“, scannt ihn und zeigt einen Antwort-Code. Den scannt das erste iPad. Beide iPads müssen im selben WLAN sein.</li>
-    <li>Jeder versteckt heimlich <b>6 Reihen Marmeladengläser</b> (5, 4, 3, 3, 2 und 2 Gläser) auf den Gitterpunkten von −7 bis 7. Reihen dürfen sich nicht überschneiden.</li>
+    <li>Jeder versteckt heimlich <b>6 Reihen Marmeladengläser</b> (5, 4, 3, 3, 2 und 2 Gläser) auf den Gitterpunkten von −7 bis 7. Eine Reihe darf waagrecht, senkrecht oder diagonal liegen. Reihen dürfen sich nicht überschneiden oder kreuzen.</li>
     <li>Ihr sucht abwechselnd: Gib die Koordinaten ein – <b>erst x, dann y</b>. Lumo läuft vom Ursprung erst waagrecht (x) und springt dann senkrecht (y).</li>
     <li>Steht dort ein Glas, ist es <b>gefunden</b> und du darfst <b>nochmal suchen</b>. Sonst gräbt Lumo nur ein Loch und der andere ist dran.</li>
     <li>Wer zuerst alle 19 Gläser des anderen findet, gewinnt.</li>
@@ -353,7 +353,11 @@ const PIECES=[
 ];
 const TOTAL=PIECES.reduce((a,p)=>a+p.len,0);
 function jarIcon(col){return `<svg viewBox="-12 -16 24 30"><rect x="-9" y="-9" width="18" height="20" rx="4" fill="#fff" stroke="#7D8CA3" stroke-width="2"/><rect x="-7" y="-4" width="14" height="13" rx="3" fill="${col}"/><rect x="-10.5" y="-14" width="21" height="6" rx="2" fill="#F4C542" stroke="#B88A1C" stroke-width="1.5"/></svg>`;}
-function cellsOf(r){const c=[];for(let i=0;i<PIECES[r.id].len;i++)c.push(r.dir==='h'?[r.x+i,r.y]:[r.x,r.y+i]);return c;}
+const DIRS={h:[1,0],v:[0,1],d:[1,1],a:[1,-1]}; // waagrecht, senkrecht, diagonal ↗, diagonal ↘
+const DIRNAME={h:'waagrecht',v:'senkrecht',d:'diagonal ↗',a:'diagonal ↘'};
+function cellsOf(r){const [dx,dy]=DIRS[r.dir]||DIRS.h;const c=[];for(let i=0;i<PIECES[r.id].len;i++)c.push([r.x+i*dx,r.y+i*dy]);return c;}
+function dirOfCells(c){if(c.length<2)return 'h';const dx=c[1][0]-c[0][0],dy=c[1][1]-c[0][1];return dx&&dy?(dy>0?'d':'a'):(dx?'h':'v');}
+function diagMids(r){const c=cellsOf(r),m=[];if(r.dir==='d'||r.dir==='a')for(let i=1;i<c.length;i++)m.push(((c[i-1][0]+c[i][0])/2)+','+((c[i-1][1]+c[i][1])/2));return m;}
 const key=(x,y)=>x+','+y;
 
 /* ================== Spielbrett ================== */
@@ -630,7 +634,10 @@ function newRound(first){
   wakeLock();
 }
 function occupied(except){const s=new Map();ST.rows.forEach(r=>{if(r.id!==except)cellsOf(r).forEach(([x,y])=>s.set(key(x,y),r.id));});return s;}
-function fits(r){const occ=occupied(r.id);return cellsOf(r).every(([x,y])=>Math.abs(x)<=N&&Math.abs(y)<=N&&!occ.has(key(x,y)));}
+function fits(r){const occ=occupied(r.id);
+  if(!cellsOf(r).every(([x,y])=>Math.abs(x)<=N&&Math.abs(y)<=N&&!occ.has(key(x,y))))return false;
+  // zwei Diagonalen dürfen sich nicht zwischen den Gitterpunkten kreuzen
+  const mine=new Set(diagMids(r)); return !ST.rows.some(q=>q.id!==r.id&&diagMids(q).some(m=>mine.has(m)));}
 function renderPieces(){
   const box=$('#pieces');box.innerHTML='';
   PIECES.forEach(p=>{const r=ST.rows.find(r=>r.id===p.id);const b=document.createElement('button');
@@ -638,7 +645,7 @@ function renderPieces(){
     let pos=''; if(r){const c=cellsOf(r);pos=`${coordTxt(...c[0])} bis ${coordTxt(...c[c.length-1])}`;}
     b.innerHTML=`<span class="jars">${jarIcon(p.col).repeat(p.len)}</span><span>${p.name}</span><span class="pos">${pos}</span>`;
     b.onclick=()=>{if(ST.myReady)return;ST.pieceSel=p.id;renderPieces();};box.appendChild(b);});
-  $('#rotTxt').textContent=ST.dirSel==='h'?'waagrecht':'senkrecht';
+  $('#rotTxt').textContent=DIRNAME[ST.dirSel];
 }
 function renderPlace(){placeL.rows.innerHTML='';ST.rows.forEach(r=>drawRow(placeL.rows,r));}
 function updPlaceStatus(){
@@ -657,17 +664,17 @@ $('#placeBoard').addEventListener('pointerdown',ev=>{
     const id=occ.get(key(h.x,h.y)); const r=ST.rows.find(r=>r.id===id); ST.rows=ST.rows.filter(r=>r.id!==id); ST.pieceSel=id; ST.dirSel=r.dir; renderPieces(); renderPlace(); updPlaceStatus(); return; }
   if(ST.pieceSel==null){toast('Wähle rechts eine Gläser-Reihe.');return;}
   const p=PIECES[ST.pieceSel]; let r={id:p.id,x:h.x,y:h.y,dir:ST.dirSel};
-  if(r.dir==='h')r.x=Math.min(r.x,N-p.len+1); else r.y=Math.min(r.y,N-p.len+1);
+  {const [dx,dy]=DIRS[r.dir]; if(dx)r.x=Math.min(r.x,N-p.len+1); if(dy>0)r.y=Math.min(r.y,N-p.len+1); if(dy<0)r.y=Math.max(r.y,-N+p.len-1);}
   const old=ST.rows.find(q=>q.id===p.id); ST.rows=ST.rows.filter(q=>q.id!==p.id);
-  if(!fits(r)){ if(old)ST.rows.push(old); shake($('#placeBoard')); toast('Da stehen schon Gläser im Weg!'); return; }
+  if(!fits(r)){ const occ=occupied(r.id); const blocked=cellsOf(r).some(([x,y])=>occ.has(key(x,y))); if(old)ST.rows.push(old); shake($('#placeBoard')); toast(blocked?'Da stehen schon Gläser im Weg!':'Reihen dürfen sich nicht kreuzen!'); return; }
   ST.rows.push(r); beep([600,800],.06,'sine',.08);
   const next=PIECES.find(q=>!ST.rows.some(x=>x.id===q.id)); ST.pieceSel=next?next.id:null;
   renderPieces(); renderPlace(); updPlaceStatus();
 });
-$('#bRot').onclick=()=>{ST.dirSel=ST.dirSel==='h'?'v':'h';renderPieces();};
+$('#bRot').onclick=()=>{ST.dirSel={h:'v',v:'d',d:'a',a:'h'}[ST.dirSel]||'h';renderPieces();};
 $('#bRand').onclick=()=>{
   for(let tries=0;tries<200;tries++){ST.rows=[];let ok=true;
-    for(const p of PIECES){let placed=false;for(let k=0;k<300&&!placed;k++){const dir=Math.random()<.5?'h':'v';const r={id:p.id,dir,x:-N+Math.floor(Math.random()*(2*N+1-(dir==='h'?p.len-1:0))),y:-N+Math.floor(Math.random()*(2*N+1-(dir==='v'?p.len-1:0)))};if(fits(r)){ST.rows.push(r);placed=true;}}if(!placed){ok=false;break;}}
+    for(const p of PIECES){let placed=false;for(let k=0;k<300&&!placed;k++){const dir='hvda'[Math.floor(Math.random()*4)];const [dx,dy]=DIRS[dir];const r={id:p.id,dir,x:-N+Math.floor(Math.random()*(2*N+1-(dx?p.len-1:0))),y:-N+(dy<0?p.len-1:0)+Math.floor(Math.random()*(2*N+1-(dy?p.len-1:0)))};if(fits(r)){ST.rows.push(r);placed=true;}}if(!placed){ok=false;break;}}
     if(ok)break;}
   ST.pieceSel=null; renderPieces(); renderPlace(); updPlaceStatus();
 };
@@ -769,7 +776,7 @@ async function showResult(m){
 }
 function redrawFoundRows(){
   // vollständig gefundene Reihen bekommen ihr Brett unter die Gläser
-  bigL.rows.innerHTML=''; ST.foundRows.forEach((cells,id)=>{const r={id,x:cells[0][0],y:cells[0][1],dir:cells.length>1&&cells[1][1]!==cells[0][1]?'v':'h'};drawRow(bigL.rows,r);});
+  bigL.rows.innerHTML=''; ST.foundRows.forEach((cells,id)=>{const r={id,x:cells[0][0],y:cells[0][1],dir:dirOfCells(cells)};drawRow(bigL.rows,r);});
 }
 function answerShot(x,y){
   if(ST.phase!=='game')return;
